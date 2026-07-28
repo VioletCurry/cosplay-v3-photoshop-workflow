@@ -11,6 +11,28 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+function Get-NumberSetting {
+    param($Settings, [string]$Name, [double]$Default, [double]$Minimum, [double]$Maximum)
+
+    $property = if ($null -eq $Settings) { $null } else { $Settings.PSObject.Properties[$Name] }
+    $value = if ($null -eq $property -or $null -eq $property.Value) { $Default } else { [double]$property.Value }
+    if ($value -lt $Minimum -or $value -gt $Maximum) {
+        throw "settings.$Name must be between $Minimum and $Maximum."
+    }
+    return $value
+}
+
+function Get-ChoiceSetting {
+    param($Settings, [string]$Name, [string]$Default, [string[]]$Allowed)
+
+    $property = if ($null -eq $Settings) { $null } else { $Settings.PSObject.Properties[$Name] }
+    $value = if ($null -eq $property -or [string]::IsNullOrWhiteSpace([string]$property.Value)) { $Default } else { [string]$property.Value }
+    if ($Allowed -notcontains $value) {
+        throw "settings.$Name must be one of: $($Allowed -join ', ')."
+    }
+    return $value
+}
+
 function Get-NormalizedJobs {
     param([string]$Path)
 
@@ -34,29 +56,42 @@ function Get-NormalizedJobs {
         } else {
             [System.IO.Path]::GetFileNameWithoutExtension([string]$job.outputStem)
         }
-
         if ([string]::IsNullOrWhiteSpace($stem)) {
             throw "Could not derive an output stem for: $inputPath"
         }
 
         $zones = @()
-        foreach ($zone in @($job.faceContourZones)) {
-            foreach ($property in 'x', 'y', 'rx', 'ry') {
-                if ($null -eq $zone.$property) {
-                    throw "Face contour zones require x, y, rx, and ry for: $inputPath"
+        if ($null -ne $job.faceContourZones) {
+            foreach ($zone in @($job.faceContourZones)) {
+                foreach ($property in 'x', 'y', 'rx', 'ry') {
+                    if ($null -eq $zone.$property) {
+                        throw "Face contour zones require x, y, rx, and ry for: $inputPath"
+                    }
                 }
+                $values = @([double]$zone.x, [double]$zone.y, [double]$zone.rx, [double]$zone.ry)
+                if (($values | Where-Object { $_ -le 0 -or $_ -ge 1 }).Count -gt 0) {
+                    throw "Face contour values must be normalized numbers between 0 and 1 for: $inputPath"
+                }
+                $zones += [PSCustomObject]@{ x = $values[0]; y = $values[1]; rx = $values[2]; ry = $values[3] }
             }
-            $values = @([double]$zone.x, [double]$zone.y, [double]$zone.rx, [double]$zone.ry)
-            if (($values | Where-Object { $_ -le 0 -or $_ -ge 1 }).Count -gt 0) {
-                throw "Face contour values must be normalized numbers between 0 and 1 for: $inputPath"
-            }
-            $zones += [PSCustomObject]@{ x = $values[0]; y = $values[1]; rx = $values[2]; ry = $values[3] }
         }
 
+        $settings = $job.settings
         [PSCustomObject]@{
             input = $inputPath.Replace('\', '/')
             outputStem = $stem
             faceContourZones = $zones
+            settings = [PSCustomObject]@{
+                style = Get-ChoiceSetting $settings 'style' 'natural' @('natural', 'cool', 'warm')
+                baseBrightness = Get-NumberSetting $settings 'baseBrightness' 1 -20 20
+                baseContrast = Get-NumberSetting $settings 'baseContrast' 3 -20 20
+                backgroundDim = Get-NumberSetting $settings 'backgroundDim' 0 0 0.4
+                faceContourOpacity = Get-NumberSetting $settings 'faceContourOpacity' 9 0 20
+                sharpenOpacity = Get-NumberSetting $settings 'sharpenOpacity' 26 0 50
+                sharpenAmount = Get-NumberSetting $settings 'sharpenAmount' 45 0 150
+                sharpenRadius = Get-NumberSetting $settings 'sharpenRadius' 0.7 0.1 3
+                liquify = Get-ChoiceSetting $settings 'liquify' 'none' @('none', 'manual')
+            }
         }
     }
 
@@ -78,11 +113,13 @@ foreach ($job in $jobs) {
 }
 
 if ($WhatIfPreference) {
-    $jobs | ForEach-Object { "Would retouch '$($_.input)' to '$outputPath' as '$($_.outputStem)-v03.psd/.jpg'" }
+    $jobs | ForEach-Object {
+        "Would retouch '$($_.input)' with style=$($_.settings.style), backgroundDim=$($_.settings.backgroundDim), liquify=$($_.settings.liquify) to '$outputPath' as '$($_.outputStem)-v03.psd/.jpg'"
+    }
     return
 }
 
-if (-not $PSCmdlet.ShouldProcess($outputPath, 'Create V3 Photoshop PSD and JPG deliverables')) {
+if (-not $PSCmdlet.ShouldProcess($outputPath, 'Create configured V3 Photoshop PSD and JPG deliverables')) {
     return
 }
 
@@ -108,12 +145,34 @@ function ellipse(cx, cy, rx, ry) {
   return points;
 }
 
-function addFaceContour(doc, zones) {
-  if (!zones || zones.length === 0) return;
+function addStyle(layer, style) {
+  if (style === "cool") layer.adjustColorBalance([0, 0, 4], [0, 0, 2], [0, 0, 0], true);
+  if (style === "warm") layer.adjustColorBalance([0, 0, -3], [0, 0, -2], [0, 0, 0], true);
+}
+
+function addBackgroundDim(doc, amount) {
+  if (amount <= 0) return;
+  try {
+    executeAction(stringIDToTypeID("autoCutout"), new ActionDescriptor(), DialogModes.NO);
+  } catch (error) {
+    throw new Error("backgroundDim requires Photoshop Select Subject: " + error.message);
+  }
+  doc.selection.invert();
+  var dim = doc.artLayers.add();
+  dim.name = "02 Background dim (Select Subject)";
+  dim.blendMode = BlendMode.MULTIPLY;
+  dim.opacity = Math.round(amount * 100);
+  var black = new SolidColor(); black.rgb.red = 0; black.rgb.green = 0; black.rgb.blue = 0;
+  doc.selection.fill(black, ColorBlendMode.NORMAL, 100, false);
+  doc.selection.deselect();
+}
+
+function addFaceContour(doc, zones, opacity) {
+  if (!zones || zones.length === 0 || opacity <= 0) return;
   var contour = doc.artLayers.add();
-  contour.name = "02 Face contour balance (both)";
+  contour.name = "03 Face contour balance";
   contour.blendMode = BlendMode.MULTIPLY;
-  contour.opacity = 9;
+  contour.opacity = opacity;
   var shade = new SolidColor();
   shade.rgb.red = 72; shade.rgb.green = 55; shade.rgb.blue = 52;
   var width = doc.width.as("px"), height = doc.height.as("px");
@@ -126,8 +185,9 @@ function addFaceContour(doc, zones) {
   doc.selection.deselect();
 }
 
+var jpgCount = 0, manualLiquify = [];
 for (var i = 0; i < jobs.length; i++) {
-  var job = jobs[i];
+  var job = jobs[i], settings = job.settings;
   var source = new File(job.input);
   if (!source.exists) throw new Error("Missing source image: " + source.fsName);
   var psd = new File(outputDir.fsName + "/" + job.outputStem + "-v03.psd");
@@ -142,25 +202,38 @@ for (var i = 0; i < jobs.length; i++) {
 
   var base = original.duplicate();
   base.allLocked = false;
-  base.name = "01 Base light and tone";
+  base.name = "01 Base light and tone (" + settings.style + ")";
   doc.activeLayer = base;
-  base.adjustBrightnessContrast(1, 3);
+  base.adjustBrightnessContrast(settings.baseBrightness, settings.baseContrast);
+  addStyle(base, settings.style);
 
-  addFaceContour(doc, job.faceContourZones);
+  addBackgroundDim(doc, settings.backgroundDim);
+  addFaceContour(doc, job.faceContourZones, settings.faceContourOpacity);
 
   doc.activeLayer = base;
   var detail = base.duplicate();
-  detail.name = "03 Detail sharpen subtle";
+  detail.name = "04 Detail sharpen subtle";
   detail.blendMode = BlendMode.LUMINOSITY;
-  detail.opacity = 26;
-  doc.activeLayer = detail;
-  detail.applyUnSharpMask(45, 0.7, 2);
+  detail.opacity = settings.sharpenOpacity;
+  detail.applyUnSharpMask(settings.sharpenAmount, settings.sharpenRadius, 2);
+  detail.move(doc, ElementPlacement.PLACEATBEGINNING);
+
+  if (settings.liquify === "manual") {
+    var manualGroup = doc.layerSets.add();
+    manualGroup.name = "05 Liquify (manual requested before JPG export)";
+  }
 
   var psdOptions = new PhotoshopSaveOptions();
   psdOptions.layers = true;
   psdOptions.embedColorProfile = true;
   psdOptions.maximizeCompatibility = true;
   doc.saveAs(psd, psdOptions, false, Extension.LOWERCASE);
+
+  if (settings.liquify === "manual") {
+    manualLiquify.push(psd.name);
+    doc.close(SaveOptions.DONOTSAVECHANGES);
+    continue;
+  }
 
   var jpgOptions = new ExportOptionsSaveForWeb();
   jpgOptions.format = SaveDocumentType.JPEG;
@@ -169,9 +242,10 @@ for (var i = 0; i < jobs.length; i++) {
   jpgOptions.optimized = true;
   jpgOptions.interlaced = false;
   doc.exportDocument(jpg, ExportType.SAVEFORWEB, jpgOptions);
+  jpgCount++;
   doc.close(SaveOptions.DONOTSAVECHANGES);
 }
-"Completed " + jobs.length + " V3 retouch job(s).";
+"Saved " + jobs.length + " PSD(s), exported " + jpgCount + " JPG(s). Manual Liquify PSD(s): " + manualLiquify.join(", ");
 "@
 
 $photoshop = New-Object -ComObject Photoshop.Application

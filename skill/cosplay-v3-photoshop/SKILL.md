@@ -11,7 +11,7 @@ Use this skill for natural cosplay-photo retouching in Photoshop. Preserve each 
 
 1. Inspect every supplied image before editing. Identify clipped highlights, mixed exhibition lighting, distracting background density, and the people the user has asked to retouch.
 2. Confirm the output directory and keep it separate from the source directory. Never overwrite a source JPG.
-3. Use `scripts/run-v3-retouch.ps1` for the repeatable baseline. Give it a jobs JSON file with each source photo and, only after inspecting the photo, optional normalized `faceContourZones` for gentle cheek-edge contouring.
+3. Use `scripts/run-v3-retouch.ps1` for the repeatable baseline. Give it a jobs JSON file with each source photo, optional per-image `settings`, and, only after inspecting the photo, normalized `faceContourZones` for gentle cheek-edge contouring.
 4. Review the exported JPG at fit-to-screen and 100%. Check white wigs, metallic props, makeup edges, skin texture, and color fringing before delivery.
 5. Deliver the JPGs individually. Keep PSDs only as editable backups; do not delete them unless the user confirms the JPGs are satisfactory.
 
@@ -20,11 +20,32 @@ Use this skill for natural cosplay-photo retouching in Photoshop. Preserve each 
 The script creates these editable layers:
 
 1. `00 Original locked`
-2. `01 Base light and tone` — brightness `+1`, contrast `+3`
-3. `02 Face contour balance (both)` — optional neutral, low-opacity contour zones
-4. `03 Detail sharpen subtle` — luminosity-only Unsharp Mask at low opacity
+2. `01 Base light and tone` — configurable brightness, contrast, and natural / cool / warm balance
+3. `02 Background dim` — optional Select Subject-based background darkening
+4. `03 Face contour balance` — optional neutral, low-opacity contour zones
+5. `04 Detail sharpen subtle` — configurable luminosity-only Unsharp Mask
 
-Use face zones only for people the user explicitly wants retouched. They improve perceived contour with light/shadow; they do not reshape anatomy. For an actual Liquify face-width change, duplicate the PSD first and use Photoshop's Face-Aware Liquify manually at the smallest effective strength.
+Use face zones only for people the user explicitly wants retouched. They improve perceived contour with light/shadow; they do not reshape anatomy. Set `settings.liquify` to `manual` only when the user asks for a shape change: the script saves a PSD and deliberately withholds the JPG until an agent performs and reviews Face-Aware Liquify manually.
+
+## Per-image settings
+
+Add an optional `settings` object to each job. Omitted values use the natural V3 defaults.
+
+```json
+{
+  "style": "natural",
+  "baseBrightness": 1,
+  "baseContrast": 3,
+  "backgroundDim": 0,
+  "faceContourOpacity": 9,
+  "sharpenOpacity": 26,
+  "sharpenAmount": 45,
+  "sharpenRadius": 0.7,
+  "liquify": "none"
+}
+```
+
+Use `style` values `natural`, `cool`, or `warm`. Keep `backgroundDim` between `0` and `0.4`; it needs Photoshop Select Subject and fails visibly if the selection feature is unavailable. Keep `liquify` as `none` or `manual`; the script never pretends to automate a geometric face change.
 
 ## Script contract
 
