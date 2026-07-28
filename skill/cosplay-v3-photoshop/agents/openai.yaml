@@ -1,0 +1,4 @@
+interface:
+  display_name: "Cosplay V3 Photoshop"
+  short_description: "Natural cosplay PSD and JPG workflow"
+  default_prompt: "Use $cosplay-v3-photoshop to retouch these cosplay photos in the V3 style."

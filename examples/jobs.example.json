@@ -1,0 +1,10 @@
+[
+  {
+    "input": "C:\\Photos\\source-01.jpg",
+    "outputStem": "source-01",
+    "faceContourZones": [
+      { "x": 0.25, "y": 0.43, "rx": 0.03, "ry": 0.08 },
+      { "x": 0.42, "y": 0.43, "rx": 0.03, "ry": 0.08 }
+    ]
+  }
+]

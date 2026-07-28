@@ -1,0 +1,10 @@
+# Photos and Photoshop deliverables stay local.
+*.jpg
+*.jpeg
+*.png
+*.psd
+*.psb
+
+# Local job definitions often contain personal paths.
+jobs.json
+outputs/
