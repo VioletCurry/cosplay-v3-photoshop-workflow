@@ -2,6 +2,17 @@
   {
     "input": "C:\\Photos\\source-01.jpg",
     "outputStem": "source-01",
+    "settings": {
+      "style": "cool",
+      "baseBrightness": 2,
+      "baseContrast": 5,
+      "backgroundDim": 0.12,
+      "faceContourOpacity": 7,
+      "sharpenOpacity": 20,
+      "sharpenAmount": 40,
+      "sharpenRadius": 0.7,
+      "liquify": "none"
+    },
     "faceContourZones": [
       { "x": 0.25, "y": 0.43, "rx": 0.03, "ry": 0.08 },
       { "x": 0.42, "y": 0.43, "rx": 0.03, "ry": 0.08 }
